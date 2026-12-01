@@ -66,6 +66,7 @@
     📦 Paquetería
 </a>
 
+<a href="{{ url_for('admin_solicitudes_despacho') }}" class="btn-sidebar">🚚 Solicitudes de despacho ({{ pendientes_despacho }})</a>
 <a href="{{ url_for('admin_recepcion') }}" class="btn-sidebar">
     📸 Recepción de hoy
 </a>
@@ -117,8 +118,7 @@
 </div>
             <div class="contenido">
               {% block content %}
-                <h1>Productos</h1>
-              </div>  
+                <h1>Productos</h1>  
               <div class="product-grid">
                 {% for producto in productos%}
                   <!-- Ejemplo de producto -->

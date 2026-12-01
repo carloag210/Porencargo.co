@@ -77,7 +77,7 @@
 
     <div class="profile">
         <img src="/assets/img/logo_porEncargo_sinLetras.jpg" alt="PorEncargo.co">
-        <h3>{{ current_user.nombre }}</h3>
+        <h3>{{ current_user.user_first_name }}</h3>
         <p>Cliente</p>
     </div>
 
@@ -85,7 +85,9 @@
         <span>📦</span> Mis pedidos
     </a>
 
-    <a class="side-link" href="{{ url_for('direcciones') }}">
+    <a class="side-link" href="{{ url_for('consolidar_despacho') }}">📦 Consolidar y despachar</a>
+<a class="side-link" href="{{ url_for('mis_despachos') }}">🚚 Mis despachos</a>
+<a class="side-link" href="{{ url_for('direcciones') }}">
         <span>📍</span> Direcciones
     </a>
 
@@ -116,143 +118,8 @@
         <p>Consulta el estado de tus pedidos y el valor a pagar</p>
     </div>
 
-    <div class="importacion-resumen">
-
-        <div class="importacion-titulo">
-            <span>Valor a Pagar</span>
-            <small>Consolidación de paquetes</small>
-        </div>
-
-        <div class="importacion-datos">
-
-            <div>
-                <small>Paquetes</small>
-                <strong id="cantidad-consolidar">0</strong>
-            </div>
-
-            <div>
-                <small>Valor productos</small>
-                <strong id="valor-consolidado">$0 USD</strong>
-            </div>
-
-            <div>
-                <small>Peso</small>
-                <strong id="peso-consolidado">0 LB</strong>
-            </div>
-
-        </div>
-
-       <div class="importacion-total">
-
-    <div class="importacion-desglose">
-
-        <div>
-            <small>Servicio</small>
-            <strong id="servicio-importacion">$0 COP</strong>
-        </div>
-
-        <div>
-            <small>Impuesto de Aduana</small>
-            <strong id="impuesto-importacion">$0 COP</strong>
-        </div>
-
-        <div>
-    <small>Envío</small>
-    <strong id="envio-importacion">$0 COP</strong>
 </div>
-<style>
-.opcion-entrega {
-    background: #ffffff !important;
-    color: #1f2937 !important;
-    border: 2px solid #dbe2ea !important;
-    border-radius: 8px;
-    cursor: pointer;
-    color-scheme: light;
-}
-
-.opcion-entrega span,
-.opcion-entrega strong,
-.opcion-entrega small {
-    opacity: 1 !important;
-    color: #1f2937 !important;
-}
-
-.opcion-entrega small {
-    color: #64748b !important;
-}
-
-.opcion-entrega:hover {
-    background: #f8fafc !important;
-    border-color: #2563eb !important;
-}
-
-.opcion-entrega.seleccionado {
-    background: #eff6ff !important;
-    border-color: #2563eb !important;
-}
-
-.opcion-entrega.seleccionado strong,
-.opcion-entrega.seleccionado small {
-    color: #2563eb !important;
-}
-</style>
-        
-<!-- OPCIONES DE ENTREGA -->
-<div id="opciones-entrega" style="display: none; margin-top: 16px;">
-
-    <small style="display: block; margin-bottom: 10px;">
-        ¿Cómo deseas recibir tu pedido?
-    </small>
-
-    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-
-        <button
-            type="button"
-            id="btn-domicilio"
-            class="opcion-entrega"
-            onclick="seleccionarEntrega('domicilio')">
-
-            <span style="font-size: 20px;">🚚</span>
-
-            <span>
-                <strong>Domicilio</strong>
-                <small>+$15.000 COP</small>
-            </span>
-
-        </button>
-
-        <button
-            type="button"
-            id="btn-recoger"
-            class="opcion-entrega"
-            onclick="seleccionarEntrega('recoger')">
-
-            <span style="font-size: 20px;">📦</span>
-
-            <span>
-                <strong>Recoger</strong>
-                <small>Gratis</small>
-            </span>
-
-        </button>
-
-    </div>
-
-</div>
-
-    </div>
-
-    <div class="importacion-total-final">
-        <small>Total estimado</small>
-        <strong id="total-importacion">$0 COP</strong>
-    </div>
-
-</div>
-
-    </div>
-
-</div>
-
+{% if total is defined %}
 <div class="stats">
 
     <!-- PAQUETES -->
@@ -344,6 +211,7 @@
 
 </div>
 
+{% endif %}
 {% block content %}
 {% endblock %}
 
