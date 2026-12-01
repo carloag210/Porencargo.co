@@ -2,7 +2,7 @@ import cloudinary
 import cloudinary.uploader
 from flask import flash, Flask, request, render_template, redirect, url_for, session, jsonify
 from extencions import db, init_extencions, login_manager
-from models import User, Paquete, EstadoPaquete, FotoPaquete, Direccion, Producto
+from models import User, Paquete, EstadoPaquete, FotoPaquete, Direccion, Producto, SolicitudDespacho, SolicitudDespachoPaquete
 from config import Config
 from itsdangerous import URLSafeTimedSerializer
 from flask_login import login_user, logout_user, login_required, current_user
@@ -661,6 +661,7 @@ from datetime import datetime
 
 
 @app.route('/admin/actualizar_estado', methods=['POST'])
+@admin_required
 def actualizar_estado():
 
     paquete_id = request.form.get('paquete_id')
@@ -1324,6 +1325,104 @@ def crear_paquete_usuario():
         estados_posibles=estados_posibles,
         usuario=user
     )
+
+# Solicitudes logísticas (sin contabilidad)
+import math
+import secrets
+from sqlalchemy.exc import IntegrityError
+
+def token_despacho():
+    if 'csrf_despacho' not in session:
+        session['csrf_despacho'] = secrets.token_urlsafe(32)
+    return session['csrf_despacho']
+
+@app.context_processor
+def contexto_despacho():
+    return dict(token_despacho=token_despacho, pendientes_despacho=(SolicitudDespacho.query.filter_by(estado='Pendiente').count() if current_user.is_authenticated and current_user.is_admin else 0))
+
+def verificar_despacho():
+    from flask import abort
+    if not secrets.compare_digest(session.get('csrf_despacho', ''), request.form.get('csrf', '')) or not session.get('csrf_despacho'):
+        abort(403)
+
+def disponibles_despacho():
+    ocupados = db.session.query(SolicitudDespachoPaquete.paquete_id).filter_by(activo=True)
+    return Paquete.query.filter(Paquete.id_user == current_user.id, Paquete.estado == EstadoPaquete.EN_BODEGA_MIAMI, ~Paquete.id.in_(ocupados))
+
+@app.route('/consolidar', methods=['GET','POST'])
+@login_required
+def consolidar_despacho():
+    if request.method == 'POST':
+        verificar_despacho()
+        try:
+            ids = sorted(set(int(x) for x in request.form.getlist('paquetes')))
+            if not ids: raise ValueError('Selecciona al menos un paquete.')
+            direccion = Direccion.query.filter_by(id=int(request.form.get('direccion_id','0')), id_user=current_user.id).first()
+            if not direccion: raise ValueError('Selecciona una dirección válida.')
+            ciudad = ''.join(c for c in unicodedata.normalize('NFD', direccion.ciudad.strip().lower()) if unicodedata.category(c) != 'Mn')
+            local = ciudad in {'medellin','bello','envigado','itagui','sabaneta','la estrella','caldas','copacabana','girardota','barbosa'}
+            tipo = request.form.get('tipo_entrega')
+            if tipo not in ('domicilio','recoger') or (tipo == 'recoger' and not local): raise ValueError('Selecciona una modalidad válida para tu ciudad.')
+            paquetes = disponibles_despacho().filter(Paquete.id.in_(ids)).order_by(Paquete.id).with_for_update().all()
+            if len(paquetes) != len(ids): raise ValueError('Uno o más paquetes ya no están disponibles.')
+            pesos = [float(x.peso) for x in paquetes]; valores = [float(x.precio) for x in paquetes]
+            if any(not math.isfinite(x) or x <= 0 for x in pesos) or any(not math.isfinite(x) or x < 0 for x in valores): raise ValueError('Hay paquetes con peso o precio inválido. Contacta a logística.')
+            resultado = calcular_importacion_estimada(sum(pesos),sum(valores),local,tipo)
+            if resultado is None: raise ValueError('No fue posible consultar la TRM. Intenta nuevamente.')
+            destino = dict(name=direccion.name, ciudad=direccion.ciudad, pais=direccion.pais, direccion=direccion.direccion, codigo_postal=direccion.codigo_postal, tipo=tipo)
+            if request.form.get('accion') == 'confirmar':
+                anterior = session.get('cotizacion_despacho')
+                if anterior != [ids,destino,resultado]:
+                    session['cotizacion_despacho'] = [ids,destino,resultado]
+                    flash('Revisa la cotización actualizada antes de confirmar.', 'warning')
+                else:
+                    s = SolicitudDespacho(id_user=current_user.id,destino=destino,cotizacion=resultado)
+                    for paquete in paquetes:
+                        s.items.append(SolicitudDespachoPaquete(paquete_id=paquete.id,datos=dict(nombre=paquete.nombre,guia=paquete.numero_guia,peso=paquete.peso,precio=paquete.precio)))
+                    db.session.add(s); db.session.commit()
+                    session.pop('cotizacion_despacho',None)
+                    ok, _ = send_email(subject=f'Solicitud de despacho #{s.id}',recipient=current_user.email,body=f'Recibimos tu solicitud #{s.id}. Guías: '+', '.join(i.datos['guia'] for i in s.items)+f'. Total estimado: {resultado["total_cop"]:,.0f} COP.')
+                    flash('Solicitud registrada correctamente.' if ok else 'Solicitud registrada; no fue posible enviar el correo.', 'success')
+                    return redirect(url_for('mis_despachos'))
+            else: session['cotizacion_despacho'] = [ids,destino,resultado]
+            db.session.rollback()
+            return render_template('consolidar_despacho.html', paquetes=disponibles_despacho().all(), direcciones=current_user.direcciones, ids=ids, direccion_id=direccion.id, tipo=tipo, resultado=resultado)
+        except (ValueError, TypeError, IntegrityError) as e:
+            db.session.rollback(); flash(str(e) if isinstance(e,ValueError) else 'No fue posible registrar la solicitud. Revisa los datos o intenta nuevamente.', 'error')
+    return render_template('consolidar_despacho.html', paquetes=disponibles_despacho().all(), direcciones=current_user.direcciones, ids=[], resultado=None)
+
+@app.route('/mis_despachos')
+@login_required
+def mis_despachos():
+    return render_template('mis_despachos.html', solicitudes=SolicitudDespacho.query.filter_by(id_user=current_user.id).order_by(SolicitudDespacho.id.desc()).all())
+
+@app.route('/admin/solicitudes_despacho')
+@admin_required
+def admin_solicitudes_despacho():
+    return render_template('admin_solicitudes_despacho.html', solicitudes=SolicitudDespacho.query.order_by(SolicitudDespacho.id.desc()).all())
+
+@app.route('/admin/solicitud_despacho/<int:id>', methods=['GET','POST'])
+@admin_required
+def admin_detalle_despacho(id):
+    s = SolicitudDespacho.query.get_or_404(id)
+    if request.method == 'POST':
+        verificar_despacho()
+        s = SolicitudDespacho.query.filter_by(id=id).with_for_update().populate_existing().first_or_404()
+        nuevo = request.form.get('estado')
+        permitidos = {'Pendiente': ['Aceptada','Cancelada'], 'Aceptada':['Despachada','Cancelada'], 'Despachada':['Finalizada']}
+        if nuevo not in permitidos.get(s.estado,[]):
+            flash('Cambio de estado no permitido.', 'error')
+        else:
+            s.estado = nuevo
+            if nuevo == 'Cancelada':
+                for item in s.items: item.activo = False
+            db.session.commit()
+            ok,_ = send_email(subject=f'Solicitud #{s.id}: {nuevo}',recipient=s.usuario.email,body=f'Tu solicitud de despacho #{s.id} ahora está {nuevo}.')
+            flash('Estado actualizado.' if ok else 'Estado actualizado; correo no enviado.', 'success')
+        return redirect(url_for('admin_detalle_despacho',id=id))
+    return render_template('admin_detalle_despacho.html', solicitud=s)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=False)

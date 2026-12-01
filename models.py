@@ -101,3 +101,25 @@ class Producto(db.Model):
 
 
 
+
+
+class SolicitudDespacho(db.Model):
+    __tablename__ = 'solicitudes_despacho'
+    id = Column(Integer, primary_key=True)
+    id_user = Column(Integer, ForeignKey('users.id'), nullable=False, index=True)
+    fecha = Column(db.DateTime, nullable=False, server_default=db.func.now())
+    estado = Column(String(30), nullable=False, default='Pendiente')
+    destino = Column(db.JSON, nullable=False)
+    cotizacion = Column(db.JSON, nullable=False)
+    usuario = relationship('User')
+    items = relationship('SolicitudDespachoPaquete', back_populates='solicitud', cascade='all, delete-orphan')
+
+class SolicitudDespachoPaquete(db.Model):
+    __tablename__ = 'solicitudes_despacho_paquetes'
+    id = Column(Integer, primary_key=True)
+    solicitud_id = Column(Integer, ForeignKey('solicitudes_despacho.id'), nullable=False)
+    paquete_id = Column(Integer, ForeignKey('paquetes.id'), nullable=False, index=True)
+    datos = Column(db.JSON, nullable=False)
+    activo = Column(Boolean, nullable=False, default=True)
+    solicitud = relationship('SolicitudDespacho', back_populates='items')
+    __table_args__ = (db.Index('uq_despacho_paquete_activo', 'paquete_id', unique=True, postgresql_where=db.text('activo IS TRUE')),)

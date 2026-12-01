@@ -1,0 +1,6 @@
+1. Haz copia de seguridad de PostgreSQL y del proyecto.
+2. Reemplaza app.py y models.py y copia los siete HTML a templates/ en un mismo despliegue. Conserva los demás archivos y CSS.
+3. Railway debe crear las dos tablas nuevas mediante db.create_all(). Revisa logs.
+4. Prueba con un usuario de prueba y paquetes EN_BODEGA_MIAMI con peso y precio numéricos. Registra dirección, cotiza, confirma, verifica historial y panel admin, cancela y comprueba que el paquete vuelve a estar disponible.
+5. Los estados de solicitud son independientes del rastreo de cada paquete. Los paquetes de solicitudes finalizadas permanecen bloqueados; los cancelados se liberan. No se modifica la aplicación contable.
+6. No se ha ejecutado contra Railway ni probado el envío Brevo. Los correos nuevos son de texto plano. Las métricas originales del panel admin se conservan.
