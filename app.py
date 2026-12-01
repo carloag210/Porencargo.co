@@ -1349,6 +1349,16 @@ def disponibles_despacho():
     ocupados = db.session.query(SolicitudDespachoPaquete.paquete_id).filter_by(activo=True)
     return Paquete.query.filter(Paquete.id_user == current_user.id, Paquete.estado == EstadoPaquete.EN_BODEGA_MIAMI, ~Paquete.id.in_(ocupados))
 
+def notificar_despacho(s):
+    asuntos = {'Pendiente':'📦 ¡Recibimos tu solicitud de despacho!', 'Aceptada':'✅ Tu solicitud de despacho fue aprobada', 'Despachada':'✈️ ¡Tus paquetes van rumbo a Colombia!', 'Cancelada':'Información sobre tu solicitud de despacho', 'Finalizada':'Tu solicitud de despacho fue finalizada'}
+    try:
+        html = render_template('mails/solicitud_despacho.html', s=s, asunto=asuntos[s.estado])
+        ok, _ = send_email(subject=asuntos[s.estado], recipient=s.usuario.email, html_content=html)
+        return ok
+    except Exception:
+        app.logger.exception('Error notificando despacho %s', s.id)
+        return False
+
 @app.route('/consolidar', methods=['GET','POST'])
 @login_required
 def consolidar_despacho():
@@ -1381,7 +1391,7 @@ def consolidar_despacho():
                         s.items.append(SolicitudDespachoPaquete(paquete_id=paquete.id,datos=dict(nombre=paquete.nombre,guia=paquete.numero_guia,peso=paquete.peso,precio=paquete.precio)))
                     db.session.add(s); db.session.commit()
                     session.pop('cotizacion_despacho',None)
-                    ok, _ = send_email(subject=f'Solicitud de despacho #{s.id}',recipient=current_user.email,body=f'Recibimos tu solicitud #{s.id}. Guías: '+', '.join(i.datos['guia'] for i in s.items)+f'. Total estimado: {resultado["total_cop"]:,.0f} COP.')
+                    ok = notificar_despacho(s)
                     flash('Solicitud registrada correctamente.' if ok else 'Solicitud registrada; no fue posible enviar el correo.', 'success')
                     return redirect(url_for('mis_despachos'))
             else: session['cotizacion_despacho'] = [ids,destino,resultado]
@@ -1413,11 +1423,39 @@ def admin_detalle_despacho(id):
         if nuevo not in permitidos.get(s.estado,[]):
             flash('Cambio de estado no permitido.', 'error')
         else:
-            s.estado = nuevo
-            if nuevo == 'Cancelada':
-                for item in s.items: item.activo = False
-            db.session.commit()
-            ok,_ = send_email(subject=f'Solicitud #{s.id}: {nuevo}',recipient=s.usuario.email,body=f'Tu solicitud de despacho #{s.id} ahora está {nuevo}.')
+            try:
+                if nuevo == 'Aceptada':
+                    from decimal import Decimal, InvalidOperation
+                    valores = {}
+                    for campo in ('servicio','impuesto_cop','envio','descuento'):
+                        try:
+                            v = Decimal(request.form.get(campo, ''))
+                            if not v.is_finite() or v < 0 or v > 1000000000 or v != v.to_integral_value():
+                                raise ValueError('Ingresa valores enteros en COP, no negativos.')
+                            valores[campo] = int(v)
+                        except InvalidOperation:
+                            raise ValueError('Ingresa valores válidos en COP.')
+                    total = valores['servicio'] + valores['impuesto_cop'] + valores['envio'] - valores['descuento']
+                    if total < 0: raise ValueError('El descuento no puede superar el subtotal.')
+                    nota = request.form.get('observacion','').strip()
+                    if len(nota) > 1000: raise ValueError('Observación demasiado larga.')
+                    # Mantener la cotización original y guardar el ajuste en el JSON existente.
+                    s.cotizacion = dict(s.cotizacion, definitivo=dict(valores, total_cop=total, observacion=nota))
+                if nuevo == 'Despachada':
+                    ids = [i.paquete_id for i in s.items]
+                    paquetes = Paquete.query.filter(Paquete.id.in_(ids)).order_by(Paquete.id).with_for_update().all()
+                    if not ids or len(paquetes) != len(ids) or any(p.id_user != s.id_user or p.estado not in (EstadoPaquete.EN_BODEGA_MIAMI, EstadoPaquete.DESPACHADO_A_COLOMBIA) for p in paquetes):
+                        raise ValueError('Hay paquetes con estado incompatible. Revisa el rastreo antes de despachar.')
+                    for p in paquetes: p.estado = EstadoPaquete.DESPACHADO_A_COLOMBIA
+                s.estado = nuevo
+                if nuevo == 'Cancelada':
+                    for item in s.items: item.activo = False
+                db.session.commit()
+            except (ValueError, IntegrityError) as e:
+                db.session.rollback()
+                flash(str(e) if isinstance(e, ValueError) else 'No se pudo guardar el cambio.', 'error')
+                return redirect(url_for('admin_detalle_despacho',id=id))
+            ok = notificar_despacho(s)
             flash('Estado actualizado.' if ok else 'Estado actualizado; correo no enviado.', 'success')
         return redirect(url_for('admin_detalle_despacho',id=id))
     return render_template('admin_detalle_despacho.html', solicitud=s)
